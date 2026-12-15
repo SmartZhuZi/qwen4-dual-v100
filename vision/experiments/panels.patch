@@ -1,0 +1,49 @@
+--- a/terminal/tools/vision/own/vit_cpu.cpp
++++ b/terminal/tools/vision/own/vit_cpu.cpp
+@@ -290,7 +290,14 @@
+     // Break power-of-two cache-set aliasing in the transposed key matrix.
+     // One extra 64-byte line is padding only. No padded token is attended.
+     const int Np = (N + 63) / 64 * 64 + (std::strcmp(ops.name, "avx2") == 0 ? 16 : 0);
+-    std::vector<float> KT((size_t) H * HD * Np, 0.0f);
++    // Pack 256-key panels for sequential reads of a head. The final panel
++    // is zero padded, and tk below still excludes its unused positions.
++    const bool panels = std::strcmp(ops.name, "avx2") == 0 && N >= 512;
++    const int panel_stride = kTK + 16;
++    const int kt_pitch = panels ? panel_stride : Np;
++    const size_t kt_head = (size_t) HD * (panels ? ((N + kTK-1)/kTK)*panel_stride : Np);
++    std::vector<float> KT((size_t)H*kt_head, 0.0f);
++    std::vector<float> QP(panels ? (size_t)H*N*HD : 0);
+     std::vector<float> hbuf((size_t) R * D), up((size_t) R * F);
+     const int OD = (HD + 15) / 16 * 16;
+     // Attention layout (RESULTS-OWN-3V.md D2): V packed per head (VP[h][j][d], rows of HD floats) instead of read in place from the qkv rows (a 3,456-float
+@@ -329,8 +336,10 @@
+                 const int hh = task / njb, j0 = (task % njb) * jb, j1 = std::min(N, j0 + jb);
+                 for (int j = j0; j < j1; ++j) {
+                     const float* kr = qkv.data() + (size_t) j * D3 + D + (size_t) hh * HD;
+-                    float* kt = KT.data() + (size_t) hh * HD * Np + j;
+-                    for (int d = 0; d < HD; ++d) kt[(size_t) d * Np] = kr[d];
++                    const size_t block = panels ? (size_t)(j/kTK)*HD*panel_stride + j%kTK : j;
++                    float* kt = KT.data() + (size_t)hh*kt_head + block;
++                    if (panels) std::memcpy(QP.data() + ((size_t)hh*N+j)*HD, kr-D, (size_t)HD*sizeof(float));
++                    for (int d = 0; d < HD; ++d) kt[(size_t) d * kt_pitch] = kr[d];
+                     if (vpack) std::memcpy(VP.data() + ((size_t) hh * N + j) * HD, kr + D, sizeof(float) * (size_t) HD);   // v follows k in the row
+                 }
+             });
+@@ -348,13 +357,14 @@
+             double ta = 0.0, tb = 0.0, tc = 0.0;
+             const bool pa = prof && thr == 0;      // the split of the attention, sampled on the calling thread's tasks
+             double t0 = pa ? pclock() : 0.0;
+-            const float* Q = qkv.data() + (size_t) q0 * D3 + (size_t) hh * HD;
+-            const float* KTh = KT.data() + (size_t) hh * HD * Np;
++            const float* Q = panels ? QP.data()+((size_t)hh*N+q0)*HD : qkv.data() + (size_t) q0 * D3 + (size_t) hh * HD;
++            const float* KTh = KT.data() + (size_t)hh*kt_head;
+             const float* Vh = vpack ? VP.data() + (size_t) hh * N * HD : qkv.data() + 2 * (size_t) D + (size_t) hh * HD;
+             const size_t ldv = vpack ? (size_t) HD : D3;
+             for (int j0 = 0; j0 < N; j0 += kTK) {
+                 const int tk = std::min(kTK, N - j0);
+-                ops.gemm(Q, D3, qr, KTh + j0, (size_t) Np, HD, tk, S, (size_t) kTK, 0, nullptr);
++                const size_t off = panels ? (size_t)(j0/kTK)*HD*panel_stride : j0;
++                ops.gemm(Q, panels ? (size_t)HD : D3, qr, KTh + off, (size_t)kt_pitch, HD, tk, S, (size_t) kTK, 0, nullptr);
+                 if (pa) { const double t = pclock(); ta += t - t0; t0 = t; }
+                 ops.softmax_update(S, (size_t) kTK, qr, tk, mx, ls, O, (size_t) OD, HD);
+                 if (pa) { const double t = pclock(); tb += t - t0; t0 = t; }

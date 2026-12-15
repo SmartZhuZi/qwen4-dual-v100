@@ -1,0 +1,49 @@
+--- a/terminal/tools/vision/own/vit_cpu.cpp
++++ b/terminal/tools/vision/own/vit_cpu.cpp
+@@ -9,6 +9,8 @@
+ #include <cstring>
+ #include <thread>
+
++extern "C" void vit_pack6(const float*, size_t, size_t, size_t, float*);
++extern "C" void vit_panel6(const float*,size_t,size_t,size_t,const float*,size_t,size_t,float*,size_t,int,const float*);
+ namespace strata_vit {
+
+ namespace {
+@@ -37,6 +39,7 @@
+
+ struct VitCpu::Impl {
+     VitGeometry g;
++    std::vector<float> packed6;
+     const CpuOps* ops = nullptr;
+     int act_round = 0;                  // STRATA_VIT_REF_ROUND: 0 none, 1 BF16, 2 F16 (the weight's type)
+     std::vector<float> patch_b, pos, post_w, post_b, mm0_b, mm2_b;
+@@ -103,6 +106,14 @@
+     // C[M][w.rows] (init-mode, see CpuOps::gemm) = A[M][w.cols] * w^T (+ bias), optionally GELU on the result
+     void linear(const Mat& w, const float* A, size_t lda, int M, float* C, size_t ldc, int init, const float* bias, bool gelu, std::vector<std::vector<float>>& scratch) {
+         const int NR = ops->NR, PW = 2 * NR, K = w.cols, N = w.rows;
++        const bool rust = NR==16 && ops->MR==6 && std::strcmp(ops->name, "avx2")==0 && M>=48;
++        if(rust){
++            packed6.resize((size_t)M*K);
++            team->run((M+47)/48,[&](int task,int){
++                int first=task*48;
++                vit_pack6(A+(size_t)first*lda,lda,std::min(48,M-first),K,packed6.data()+(size_t)first*K);
++            });
++        }
+         const int npan = (N + PW - 1) / PW;
+         const int target = 4 * team->size();
+         int mslabs = std::max(1, std::min((target + npan - 1) / npan, (M + 47) / 48));
+@@ -130,7 +141,13 @@
+                     const int tv = std::max(0, std::min(NR, nv - t * NR));
+                     if (tv <= 0) continue;
+                     const int col = n0 + t * NR;
+-                    ops->gemm(A + (size_t) m0 * lda + k0, lda, mr, buf + (size_t) t * kKC * NR, (size_t) NR, kc, tv, C + (size_t) m0 * ldc + col, ldc,
++                    int done=0;
++                    if(rust && tv==16){
++                        done=(mr/6)*6;
++                        vit_panel6(packed6.data(),K,m0,done,buf+(size_t)t*kKC*NR,k0,kc,C+(size_t)m0*ldc+col,ldc,k0==0?init:1,bias?bias+col:nullptr);
++                    }
++                    if(done==mr)continue;
++                    ops->gemm(A + (size_t) (m0+done) * lda + k0, lda, mr-done, buf + (size_t) t * kKC * NR, (size_t) NR, kc, tv, C + (size_t) (m0+done) * ldc + col, ldc,
+                               k0 == 0 ? init : 1, bias ? bias + col : nullptr);
+                 }
+             }

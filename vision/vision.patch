@@ -1,0 +1,25 @@
+--- a/terminal/tools/vision/own/vit_cpu.cpp
++++ b/terminal/tools/vision/own/vit_cpu.cpp
+@@ -106,6 +106,11 @@
+         const int npan = (N + PW - 1) / PW;
+         const int target = 4 * team->size();
+         int mslabs = std::max(1, std::min((target + npan - 1) / npan, (M + 47) / 48));
++        // AVX2: keep a 256-wide panel of A around 144 KiB per worker
++        // instead of streaming the entire image for every column tile.
++        // Split independent output rows only. Keep the K reduction order.
++        if (std::strcmp(ops->name, "avx2") == 0)
++            mslabs = std::max(mslabs, (M + 143) / 144);
+         const int slab = (((M + mslabs - 1) / mslabs) + ops->MR - 1) / ops->MR * ops->MR;
+         mslabs = (M + slab - 1) / slab;
+         team->run(npan * mslabs, [&](int task, int thr) {
+@@ -282,7 +287,9 @@
+     // ---- the layers ----
+     const size_t slack = 256;                                    // the product with V reads up to a tile past a head's columns
+     std::vector<float> qkv((size_t) N * 3 * D + slack, 0.0f), ctx((size_t) N * D);
+-    const int Np = (N + 63) / 64 * 64;
++    // Break power-of-two cache-set aliasing in the transposed key matrix.
++    // One extra 64-byte line is padding only. No padded token is attended.
++    const int Np = (N + 63) / 64 * 64 + (std::strcmp(ops.name, "avx2") == 0 ? 16 : 0);
+     std::vector<float> KT((size_t) H * HD * Np, 0.0f);
+     std::vector<float> hbuf((size_t) R * D), up((size_t) R * F);
+     const int OD = (HD + 15) / 16 * 16;

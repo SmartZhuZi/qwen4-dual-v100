@@ -10,3 +10,7 @@ Single-host engineering notes using Strata 0.1.77 on Volta, six NVLinks and a Q4
 - **Reliability.** GPU0 recorded 19 receive FLIT CRC errors on Link 4 during the 300 W long-input run. At 250 W per card the same counter stayed at 19. This single run does not establish a permanent fix.
 
 Run `python3 tools/report.py` offline. To check a compatible server, set `QWEN_API_KEY` in the environment if needed and run `python3 tools/probe.py 15k --run --base-url "$API_BASE"`, where the base ends in `/v1`. Only synthetic data is sent. The probe reports wall time and scores JSON fields. Use engine logs for prefill speed. Never execute model-generated code from an untrusted endpoint.
+
+## CPU image encoding
+
+The [AVX2 vision patch and benchmark](../vision/README.md) use a separate upstream commit from the text engine. Eleven synthetic images took 89.963 seconds with eight stock threads, 67.486 seconds with eight patched threads and 57.274 seconds with twelve patched threads. Each image produced identical feature bytes across those runs. No GPU or image-cache hits contributed to these timings.
