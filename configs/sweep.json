@@ -1,0 +1,342 @@
+{
+  "peer2": {
+    "split": null,
+    "chunk": 2048,
+    "reserve_mib": 640,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0"
+    }
+  },
+  "peer8": {
+    "split": null,
+    "chunk": 8192,
+    "reserve_mib": 640,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0"
+    }
+  },
+  "scannvi8n": {
+    "split": "21",
+    "chunk": 3840,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "32",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_KV_PREFETCH": "1",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1",
+      "STRATA_P2P_HANDOFF": "1",
+      "STRATA_MMQ_TIER_SORT": "1",
+      "STRATA_I8_N8": "1"
+    }
+  },
+  "scannvi8off": {
+    "split": "21",
+    "chunk": 3840,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "32",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_KV_PREFETCH": "1",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1",
+      "STRATA_P2P_HANDOFF": "1",
+      "STRATA_MMQ_TIER_SORT": "1",
+      "STRATA_EXPERT_I8": "0"
+    }
+  },
+  "split2": {
+    "split": "20",
+    "chunk": 2048,
+    "reserve_mib": 640,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0"
+    }
+  },
+  "split4": {
+    "split": "20",
+    "chunk": 4096,
+    "reserve_mib": 640,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0"
+    }
+  },
+  "splitlean4time": {
+    "split": "21",
+    "chunk": 4096,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PREFILL_TIMING": "1"
+    }
+  },
+  "splitlean8": {
+    "split": "21",
+    "chunk": 8192,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0"
+    }
+  },
+  "splitleanalt3": {
+    "split": "21",
+    "chunk": 3072,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_RING": "64",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanalt4": {
+    "split": "21",
+    "chunk": 4096,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_RING": "64",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanalt5": {
+    "split": "21",
+    "chunk": 5120,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_RING": "64",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanaltfast": {
+    "split": "21",
+    "chunk": 3840,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "32",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanaltfastmin": {
+    "split": "21",
+    "chunk": 3072,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "16",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanaltfastpfetch": {
+    "split": "21",
+    "chunk": 3840,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "32",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_KV_PREFETCH": "1",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanaltfasttile": {
+    "split": "21",
+    "chunk": 3840,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "32",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_I8_TM": "5",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanalttiled": {
+    "split": "21",
+    "chunk": 4096,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_I8_TM": "3",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_RING": "64",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1"
+    }
+  },
+  "splitleanpace": {
+    "split": "20",
+    "chunk": 4096,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "48",
+      "STRATA_SPLIT_CPU_SHARE": "0"
+    }
+  },
+  "splitown4": {
+    "split": "20",
+    "chunk": 4096,
+    "reserve_mib": 640,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_SPLIT_OWN": "1"
+    }
+  },
+  "time4": {
+    "split": null,
+    "chunk": 4096,
+    "reserve_mib": 640,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PREFILL_TIMING": "1"
+    }
+  },
+  "valnv": {
+    "split": "21",
+    "chunk": 3840,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_SPLIT_RING": "32",
+      "STRATA_PLE_COMPACT": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_KV_PREFETCH": "1",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1",
+      "STRATA_P2P_HANDOFF": "1",
+      "STRATA_MMQ_TIER_SORT": "1"
+    }
+  },
+  "valnvpref": {
+    "split": "21",
+    "chunk": 4096,
+    "reserve_mib": 384,
+    "env": {
+      "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_DF2_ATTN_MODE": "causal",
+      "STRATA_PEER_NO_P2P": "0",
+      "STRATA_SPLIT_CPU_SHARE": "0",
+      "STRATA_SPLIT_RING": "64",
+      "STRATA_SPLIT_OVERLAP": "1",
+      "STRATA_PREFILL_EQUAL": "1",
+      "STRATA_SPLIT_MTP_BATCH": "1",
+      "STRATA_P2P_HANDOFF": "1",
+      "STRATA_MMQ_TIER_SORT": "1",
+      "STRATA_KV_PREFETCH": "1",
+      "STRATA_PF_HC_REGION": "1",
+      "STRATA_PLE_COPY_STREAM": "1",
+      "STRATA_PLE_COMPACT": "1"
+    }
+  }
+}

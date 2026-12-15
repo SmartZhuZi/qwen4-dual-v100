@@ -1,0 +1,12 @@
+# Qwen4-35B-A3B on two 16 GiB V100 SXM2 GPUs
+
+[中文主页](../README.md) · [Measurements](../data/) · [Configuration templates](../configs/) · [Kernel patch](../patches/)
+
+Single-host engineering notes using Strata 0.1.77 on Volta, six NVLinks and a Q4 DFlash2 draft model. All timings are for single-stream inference. The measurements cover different points in the tuning process.
+
+- **Quantization.** Q5_K_XL kept all 10,240 experts in VRAM and streamed 204.25 tokens/s over 54 requests, compared with 215.96 for Q4 and 101.51 for Q8. Q8 held 7,072 experts. These include reasoning tokens. One ambiguous integer-rounding case is flagged in the dataset.
+- **Context.** The 1M peer-expert profile retrieved three fields in 1,017,660 fresh input tokens, taking 992 seconds end to end. This is one retrieval example, not a general long-context quality benchmark.
+- **Prefill.** Switching to a 21/19 layer split with 4,096-token chunks increased median cold 15K throughput from 2,332 to 4,019 tokens/s. One 566-token follow-up slowed from 718 to 851 ms. At 498,531 tokens, prefill dropped from 336.73 to 124.79 seconds.
+- **Reliability.** GPU0 recorded 19 receive FLIT CRC errors on Link 4 during the 300 W long-input run. At 250 W per card the same counter stayed at 19. This single run does not establish a permanent fix.
+
+Run `python3 tools/report.py` offline. To check a compatible server, set `QWEN_API_KEY` in the environment if needed and run `python3 tools/probe.py 15k --run --base-url "$API_BASE"`, where the base ends in `/v1`. Only synthetic data is sent. The probe reports wall time and scores JSON fields. Use engine logs for prefill speed. Never execute model-generated code from an untrusted endpoint.
