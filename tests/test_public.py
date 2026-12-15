@@ -46,7 +46,9 @@ class PublicResults(unittest.TestCase):
         import re
         for doc in ROOT.rglob('*.md'):
             for target in re.findall(r'\]\(([^)]+)\)', doc.read_text()):
-                if not target.startswith('https://'):
+                if target.startswith('#'):
+                    self.assertIn(f'<a id="{target[1:]}"></a>', doc.read_text(), target)
+                elif not target.startswith('https://'):
                     self.assertTrue((doc.parent / target).exists(), target)
 
 
