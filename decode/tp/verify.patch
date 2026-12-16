@@ -1,0 +1,112 @@
+--- a/engine/src/core/verify.cpp
++++ b/engine/src/core/verify.cpp
+@@ -146,6 +146,11 @@
+ }  // namespace strata::metal_engine
+ #endif
+ 
++// Private SM70 row parallel experiment, restricted to the captured verifier.
++extern void tp_prepare(void*,int);
++extern void tp_end(void*);
++extern void tp_dispose(void*);
++extern void tp_mmvq(int,const void*,const void*,float*,int,int,int,void*);
+ namespace strata::core {
+ namespace {
+ 
+@@ -811,6 +816,7 @@
+ 
+ 
+ Verifier::~Verifier() {
++    ::tp_dispose(this);
+ #if defined(STRATA_GPU_METAL)
+     strata::metal_engine::window_destroy(metal_);
+     metal_ = nullptr;
+@@ -2059,7 +2065,7 @@
+                                                   NG_HC_DIM, N, NG_HC_DIM, n, cs);
+                     else {
+                         native_quantize_q8_1(ple_ + tb * N, xq_, (int) N, n, cs);
+-                        native_mmvq(pw.key_native_type, pw.key_native_data, xq_, ple_key_ + (size_t) tb * NG_HC_DIM,
++                        ::tp_mmvq(pw.key_native_type, pw.key_native_data, xq_, ple_key_ + (size_t) tb * NG_HC_DIM,
+                                     (int) N, NG_HC_DIM, n, cs);
+                     }
+                     bf16_gemv_fp32_mmvf_multi(ple_ + tb * N, N, pw.value_bf16, ple_val_ + tb * N, N, N, N, n, cs);
+@@ -2230,7 +2236,7 @@
+                 }
+                 strata::kernels::native_mmvq_il(w->native_type, w->native_data, xq_, xil_, out, n_in, n_out, n, cs);
+             } else {
+-                native_mmvq(w->native_type, w->native_data, xq_, out, n_in, n_out, n, cs);
++                ::tp_mmvq(w->native_type, w->native_data, xq_, out, n_in, n_out, n, cs);
+             }
+         };
+         try {
+@@ -2316,7 +2322,7 @@
+                     mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);
+                     if (g_il) strata::kernels::native_mmvq_il(wg->native_type, wg->native_data, xq_, xil_, z_ + (size_t) tb * ZV,
+                                                               (int) N, (int) ZV, n, side2_);
+-                    else native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
++                    else ::tp_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
+                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the gate projection's branch could not join"; return false; }
+                 }
+ #ifdef STRATA_WITH_LOOP
+@@ -2329,7 +2335,7 @@
+                                  (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
+                                  (int) HV, n, df_side_[0]);
+                     fork(1);
+-                    native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n,
++                    ::tp_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n,
+                                 df_side_[1]);
+                 }
+ #ifdef STRATA_WITH_LOOP
+@@ -2610,7 +2616,7 @@
+ #endif
+                 if (qbr) {
+                     fork(0);
+-                    native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
++                    ::tp_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
+                                 (int) (NH * 2 * HD), n, df_side_[0]);
+                     copy_rows_strided(qcur_ + tb * NH * HD, qfull_ + tb * NH * 2 * HD, (int64_t) n * NH, HD, 2 * HD,
+                                       df_side_[0]);
+@@ -2875,7 +2881,7 @@
+                     if (ns == cs) mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD));
+                     else if (q_il) strata::kernels::native_mmvq_il(wq->native_type, wq->native_data, xq_, xil_,
+                                                                    qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), n, ns);
+-                    else native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
++                    else ::tp_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
+                                      (int) (NH * 2 * HD), n, ns);
+ #ifdef STRATA_WITH_LOOP
+                     if (has_qsa_l)
+@@ -4094,7 +4100,7 @@
+                         strata::kernels::native_mmvq_il(head_->type(), head_->weights(), xq_, xil_, hl, (int) N,
+                                                         (int) n_vocab_, (int) HT, cs);
+                     } else {
+-                        native_mmvq(head_->type(), head_->weights(), xq_, hl, (int) N, (int) n_vocab_, HT, cs);
++                        ::tp_mmvq(head_->type(), head_->weights(), xq_, hl, (int) N, (int) n_vocab_, HT, cs);
+                     }
+                 }
+             } catch (const std::exception& e) {
+@@ -4110,7 +4116,7 @@
+                                                                            nf_dst, strata::kernels::kNonfiniteBlocks)) {
+                     head_bitplane_used_ = true;
+                 } else {
+-                    native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int) N, (int) n_vocab_, T, cs);
++                    ::tp_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int) N, (int) n_vocab_, T, cs);
+                 }
+             } catch (const std::exception& e) {
+                 err = std::string("verify head: ") + e.what();
+@@ -4264,7 +4270,9 @@
+     // (copy_i32_from_mapped: "invalid argument" on sm_70 / sm_75) reads it and ends the engine as if that launch had failed
+     (void) strata::core::take_pending_cuda_error("the verify window's capture");
+ #endif
++    ::tp_prepare(this,T);
+     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
++        ::tp_end(this);
+         err = "verify: begin capture failed";
+         return false;
+     }
+@@ -4278,6 +4286,7 @@
+     tree_rec_ = false;
+     cudaGraph_t graph = nullptr;
+     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
++    ::tp_end(this);
+     if (!ok) {
+         if (graph) cudaGraphDestroy(graph);
+         err = rerr;

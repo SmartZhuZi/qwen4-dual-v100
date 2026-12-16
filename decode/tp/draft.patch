@@ -1,0 +1,48 @@
+--- a/engine/src/core/dflash2.cpp
++++ b/engine/src/core/dflash2.cpp
+@@ -25,6 +25,10 @@
+ #include <initializer_list>
+ #include <stdexcept>
+ 
++extern void tp_prepare(void*,int);
++extern void tp_end(void*);
++extern void tp_dispose(void*);
++extern void tp_mmvq(int,const void*,const void*,float*,int,int,int,void*);
+ namespace strata::core {
+ namespace {
+ 
+@@ -42,6 +46,7 @@
+ }  // namespace
+ 
+ Dflash2Drafter::~Dflash2Drafter() {
++    ::tp_dispose(this);
+     if (device_ < 0) return;
+     prof_report();
+     prof_free();
+@@ -713,7 +718,7 @@
+                 native_q8_1_interleave(xq_, xil_, N_, ndraft_, cs);
+                 native_mmvq_il(head_type_, head_w_, xq_, xil_, logits_, N_, (int) n_dvocab_, ndraft_, cs);
+             } else
+-                native_mmvq(head_type_, head_w_, xq_, logits_, N_, (int) n_dvocab_, ndraft_, cs);
++                ::tp_mmvq(head_type_, head_w_, xq_, logits_, N_, (int) n_dvocab_, ndraft_, cs);
+         }
+         stamp("native_mmvq");
+         df2_topk(logits_, (int) n_dvocab_, dvocab_, ndraft_, topscratch_, topval_, toptok_, cs);
+@@ -767,7 +772,8 @@
+ bool Dflash2Drafter::capture(int n, const float* taps, std::string& err) {
+     cudaGraphExec_t& slot = tree_mode_ ? exec_tree_[n] : exec_[n];
+     if (slot) return true;
+-    if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { err = "dflash2: begin capture"; return false; }
++    ::tp_prepare(this,-ndraft_);
++    if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { ::tp_end(this); err = "dflash2: begin capture"; return false; }
+     struct Df2PdlScope {
+         bool prev;
+         explicit Df2PdlScope(bool on) : prev(kernels::pdl_scope()) { kernels::pdl_scope() = on; }
+@@ -804,6 +810,7 @@
+     }
+     cudaGraph_t graph = nullptr;
+     cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
++    ::tp_end(this);
+     if (!ok) { if (graph) cudaGraphDestroy(graph); return false; }
+     if (ce == cudaSuccess) ce = cudaGraphInstantiate(&slot, graph, 0);
+     if (graph) cudaGraphDestroy(graph);

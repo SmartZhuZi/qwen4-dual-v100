@@ -1,6 +1,6 @@
 # 用两张 16 GB 的 V100 跑 Qwen4-35B-A3B
 
-[English](docs/English.md) · [CPU 图片加速](vision/README.md) · [硬件与散热](docs/hardware.md) · [模型准备与启动](docs/reproduce.md) · [逐题数据](data/README.md) · [Volta 内核补丁](patches/README.md)
+[English](docs/English.md) · [双卡层内并行](decode/tp/README.md) · [CPU 图片加速](vision/README.md) · [硬件与散热](docs/hardware.md) · [模型准备与启动](docs/reproduce.md) · [逐题数据](data/README.md) · [Volta 内核补丁](patches/README.md)
 
 加上第二张 V100 后，模型读长文快了，却把一道原本能答对的账本题算错了。它写出了「货款 728 元，运费 36 元」，接着给出「实付 940 元」。换回单卡，答案又变成了正确的 764 元。
 
@@ -9,6 +9,20 @@
 最后，这台机器日常用的是 **Q5_K_XL、双卡分层、每卡限 250 W**。约 15,000 tokens 的新输入，读完要 **3.82 秒**。约 50 万 tokens 的长文，读完要 **2 分 8 秒**。只追加几百个 tokens 的续聊，分层反倒可能更慢。
 
 > **想直接试配置？** 长文和代码库分析先看 [q5-split.json](configs/q5-split.json)。想复现百万长度检索，或经常在同一个会话里追问，先看 [q5-peer.json](configs/q5-peer.json)。两份模板都要准备模型文件并改路径，功耗需另外设置。[跳到配置步骤](#setup) · [查看 250 W 实测](data/power.csv)
+
+## 两张卡一起算同一层，生成能快多少？
+
+**2026-12-16 更新**　我们把 30 层的门控计算交给另一张卡，让它和主卡的 QKV 投影同时进行。主模型和 DFlash2 草稿模型的输出头也按行拆给两张卡。七个版本分别跑相同的 54 道题和两条长输出，按总生成 token 除以总生成秒数计算速度。
+
+| 版本 | 56 条生成吞吐 | 含输入处理的请求总时间 |
+|---|---:|---:|
+| 原版 A | 223.14 tok/s | 163.55 秒 |
+| 已优化 Q8、RD32 和草稿窗口的 C | 236.21 tok/s | 159.65 秒 |
+| 增加门控分工与双输出头的 G | **250.25 tok/s** | **155.76 秒** |
+
+G 相比原版的生成吞吐提升 **12.15%**，相比 C 额外提升 **5.95%**。包含读入的总时间缩短 4.76%。七组都是 53/54，56 条输出与原版一致。每组完整运行一次，未达到 40% 的目标，日常服务仍用原版。
+
+[完整报告与构建步骤](decode/tp/README.md) · [392 条逐题统计](decode/tp/results.csv) · [交互面板](decode/tp/compare.html)（下载后用浏览器打开）
 
 ## 这台机器有什么特别的？
 

@@ -4,6 +4,7 @@
 
 Single-host engineering notes using Strata 0.1.77 on Volta, six NVLinks and a Q4 DFlash2 draft model. All timings are for single-stream inference. The measurements cover different points in the tuning process.
 
+- **Layer-parallel decode, 2026-12-16.** Across 56 single-stream requests, the fastest variant reached 250.25 tokens/s, up 12.15% from the stock 223.14 and 5.95% from the previous 236.21. It runs gate projections on the other GPU while the owning GPU computes QKV, and splits both output heads by row. All seven runs scored 53/54, with identical recorded outputs on the two additional long generations as well. End-to-end time fell 4.76%. The experiment missed the 40% throughput target. The original engine remains deployed. [Report and build instructions](../decode/tp/README.md) · [Results](../decode/tp/summary.csv)
 - **Quantization.** Q5_K_XL kept all 10,240 experts in VRAM and streamed 204.25 tokens/s over 54 requests, compared with 215.96 for Q4 and 101.51 for Q8. Q8 held 7,072 experts. These include reasoning tokens. One ambiguous integer-rounding case is flagged in the dataset.
 - **Context.** The 1M peer-expert profile retrieved three fields in 1,017,660 fresh input tokens, taking 992 seconds end to end. This is one retrieval example, not a general long-context quality benchmark.
 - **Prefill.** Switching to a 21/19 layer split with 4,096-token chunks increased median cold 15K throughput from 2,332 to 4,019 tokens/s. One 566-token follow-up slowed from 718 to 851 ms. At 498,531 tokens, prefill dropped from 336.73 to 124.79 seconds.
