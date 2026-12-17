@@ -1,0 +1,4 @@
+log,time,kind,counter,old,new,flit60,warning,stop
+run.mon,2026-12-17T03:59:49.205630+00:00,increment,GPU1_4_FLIT,0,2,2,False,False
+gate.mon,2026-12-17T04:12:42.698431+00:00,increment,GPU1_4_FLIT,2,3,1,False,False
+gate.mon,2026-12-17T04:15:45.717527+00:00,increment,GPU1_4_FLIT,3,7,4,False,False

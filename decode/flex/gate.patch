@@ -1,0 +1,388 @@
+--- a/engine/src/kernels/cuda/qsa_prompt_attn.cu
++++ b/engine/src/kernels/cuda/qsa_prompt_attn.cu
+@@ -2354,6 +2354,370 @@
+                 }
+         }
+ #endif  // STRATA_PA_VOLTA
++}
++
++template <int KV_MODE>
++__global__ void __launch_bounds__(THREADS) prompt_gate70(const float* __restrict__ q, QsaAttnPools p,
++                                                                  const int32_t* __restrict__ ids,
++                                                                  const int32_t* __restrict__ steps, int n_kv_heads,
++                                                                  int page_size, float scale_log2,
++                                                                  const float* __restrict__ gate, uint16_t* __restrict__ dst, int64_t ld, int cap) {
++#if STRATA_PA_VOLTA   // the sm_70 image only: the sm_75+ and sm_6x images of this file keep an empty kernel (the host launches it on sm_70 alone)
++    extern __shared__ __align__(16) unsigned char smem_raw[];
++    Smem70<KV_MODE>& S = *reinterpret_cast<Smem70<KV_MODE>*>(smem_raw);
++    const int qi = blockIdx.x, kvh = blockIdx.y;
++    const int n_head = n_kv_heads * G;
++    q += (size_t) qi * n_head * HD + (size_t) kvh * G * HD;
++    gate += ((size_t)qi*n_head+kvh*G)*2*HD;
++    dst += (size_t)qi*ld+(size_t)kvh*G*HD;
++    ids += (size_t) qi * cap;
++    const int n = __ldg(steps + (size_t) qi * kStepCount + kStepWidth);
++    const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
++    const int qp = (lane >> 2) & 3, jj = (lane & 3) + 4 * (lane >> 4);   // quad-pair, thread within it
++    const int crow = (lane & 1) + 4 * (lane >> 4);                        // C row of register 0 (+2 per register pair)
++    const int ccol = lane & 2;                                           // C column of register 0 (+4 per half, +1 per reg)
++
++    // q: 12 heads + 4 zero rows, scaled by a power of two that puts its largest value near 2^14 (exact, and the
++    // lo halves stay out of FP16's subnormal range), then split into hi + lo halves
++    float qm = 0.0f;
++    for (int i = t; i < G * HD; i += THREADS) qm = fmaxf(qm, fabsf(q[i]));
++#pragma unroll
++    for (int o = 16; o > 0; o >>= 1) qm = fmaxf(qm, __shfl_xor_sync(0xffffffffu, qm, o));
++    if (lane == 0) S.qmax[warp] = qm;
++    __syncthreads();
++    qm = fmaxf(fmaxf(S.qmax[0], S.qmax[1]), fmaxf(S.qmax[2], S.qmax[3]));
++    int qe = 0;
++    if (qm > 0.0f) frexpf(qm, &qe);                 // qm < 2^qe
++    const float qup = ldexpf(1.0f, 14 - qe), qdown = ldexpf(scale_log2, qe - 14);
++    for (int i = t; i < 16 * HD; i += THREADS) {
++        const int h = i / HD, d = i % HD;
++        const float x = h < G ? q[(size_t) h * HD + d] * qup : 0.0f;
++        const __half hi = __float2half_rn(x);
++        S.qh[h][d] = hi;
++        S.ql[h][d] = __float2half_rn(x - __half2float(hi));
++    }
++    if (t < 16) { S.mrow[t] = -INFINITY; S.lsum[t] = 0.0f; }
++
++    constexpr int kRB = (G <= 8) ? 1 : 2;
++    float acc[kRB][2][8];
++#pragma unroll
++    for (int rb = 0; rb < kRB; ++rb)
++#pragma unroll
++        for (int nt = 0; nt < 2; ++nt)
++#pragma unroll
++            for (int i = 0; i < 8; ++i) acc[rb][nt][i] = 0.0f;
++
++    // the pool rows of a chunk: -1 past the selection and for a page the KV streaming left non-resident (the
++    // decode kernel masks those, so this kernel does too).  Chunk 0's rows fill one buffer here; every later
++    // chunk's lookups fill the other just before the previous p.v, where their global latency hides.
++    int rbuf = 0;
++    if (t < CH) {
++        long long r = -1;
++        if (t < min(CH, n)) {
++            const int cell = ids[t];
++            const long long page = (long long) p.page_table[cell / page_size];
++            if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
++        }
++        S.row[0][t] = r;
++    }
++    for (int c0 = 0; c0 < n; c0 += CH, rbuf ^= 1) {
++        const int nh = min(CH, n - c0);
++        __syncthreads();   // rows ready; the previous chunk's p.v is done with k, v
++        // gather the chunk's K and V rows (16-byte pieces; K8V4's V as q4_0 blocks dequantized to fp16)
++        // and their scales
++        {
++            constexpr int KPIECES = HD * (int) sizeof(typename Smem<KV_MODE>::KElem) / 16;   // per K row
++            constexpr int KPT = (CH * KPIECES + THREADS - 1) / THREADS;
++            static_assert((CH * KPIECES) % THREADS == 0, "the staging pieces divide evenly");
++            // issue every global load of a thread before any of its stores: they then overlap each other instead
++            // of paying the HBM latency one at a time
++            uint4 kx[KPT];
++            int kc[KPT], kp[KPT];
++#pragma unroll
++            for (int s = 0; s < KPT; ++s) {
++                const int i = t + s * THREADS;
++                kc[s] = i / KPIECES; kp[s] = i % KPIECES;
++                const long long r = S.row[rbuf][kc[s]];
++                kx[s] = make_uint4(0, 0, 0, 0);
++                if (r >= 0) {
++                    if constexpr (KV_MODE == 0)
++                        kx[s] = __ldg(reinterpret_cast<const uint4*>(p.k_pool + r * HD) + kp[s]);
++                    else   // modes 1 and 3: the K side is INT8
++                        kx[s] = __ldg(reinterpret_cast<const uint4*>(p.k_q + r * HD) + kp[s]);
++                }
++            }
++#pragma unroll
++            for (int s = 0; s < KPT; ++s)
++                *reinterpret_cast<uint4*>(reinterpret_cast<unsigned char*>(&S.k[kc[s]][0]) + kp[s] * 16) = kx[s];
++            for (int i = t; i < CH * 4; i += THREADS) {
++                const int c = i / 4, g = i % 4;
++                const long long r = S.row[rbuf][c];
++                float a = 0.0f, b = 0.0f;
++                if (r >= 0) {
++                    if constexpr (KV_MODE == 1) {
++                        a = __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g]));
++                        b = __half2float(__ushort_as_half(p.v_scale[r * (HD / KV_Q8_GROUP) + g]));
++                    } else if constexpr (KV_MODE == 3) {   // K as int8, V dequantized to fp16 (scale 1)
++                        a = __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g]));
++                        b = 1.0f;
++                    } else {
++                        a = b = 1.0f;
++                    }
++                }
++                S.ks[c][g] = a;
++                S.vs[c][g] = b;
++            }
++        }
++        __syncthreads();
++        // scores: warp w = dim group w (64 dims), QP q = cells 8q..8q+7. The hi and lo halves of q accumulate in
++        // separate m8n8k4 chains (tg, tgl), added in FP32 at the end: Volta's tensor cores truncate as they
++        // accumulate, and in one chain behind the hi products most of the lo half was lost (error vs FP64 at 32K
++        // 5.1e-6 -> 2.3e-6, the FP32 kernel's level). The same for p.v below.
++        {
++            float tg[2][8], tgl[2][8];
++#pragma unroll
++            for (int rb = 0; rb < 2; ++rb)
++#pragma unroll
++                for (int i = 0; i < 8; ++i) tg[rb][i] = tgl[rb][i] = 0.0f;
++            const int cell_b = qp * 8 + jj;
++#pragma unroll
++            for (int ks = 0; ks < 16; ++ks) {
++                const int d0 = warp * 64 + ks * 4;
++                uint32_t b0, b1;
++                if constexpr (KV_MODE != 0) {   // modes 1 and 3: the K side is INT8 codes, exact in FP16
++                    const uint32_t raw = *reinterpret_cast<const uint32_t*>(&S.k[cell_b][d0]);
++                    b0 = i8x2_to_h2(raw & 0xffffu);
++                    b1 = i8x2_to_h2(raw >> 16);
++                } else {
++                    const uint2 raw = *reinterpret_cast<const uint2*>(&S.k[cell_b][d0]);
++                    b0 = raw.x;
++                    b1 = raw.y;
++                }
++#pragma unroll
++                for (int rb = 0; rb < 2; ++rb) {
++                    const uint2 ah = *reinterpret_cast<const uint2*>(&S.qh[rb * 8 + jj][d0]);
++                    const uint2 al = *reinterpret_cast<const uint2*>(&S.ql[rb * 8 + jj][d0]);
++                    mma884(tg[rb], ah.x, ah.y, b0, b1);
++                    mma884(tgl[rb], al.x, al.y, b0, b1);
++                }
++            }
++#pragma unroll
++            for (int rb = 0; rb < 2; ++rb)
++#pragma unroll
++                for (int i = 0; i < 8; ++i) {
++                    const int row = rb * 8 + crow + 2 * ((i >> 1) & 1);
++                    const int cell = qp * 8 + ccol + 4 * (i >> 2) + (i & 1);
++                    S.part[warp][row][cell] = (tg[rb][i] + tgl[rb][i]) * S.ks[cell][warp];
++                }
++        }
++        __syncthreads();
++        // online softmax: row t/8, 4 cells per thread, 8 threads per row (lanes 8r..8r+7 of a warp)
++        {
++            constexpr int PER = CH / 8;
++            const int r = t >> 3, sub = t & 7;
++            float x[PER], mx = -INFINITY;
++#pragma unroll
++            for (int j = 0; j < PER; ++j) {
++                const int c = sub * PER + j;
++                const float sum4 = ((S.part[0][r][c] + S.part[1][r][c]) + S.part[2][r][c]) + S.part[3][r][c];
++                x[j] = c < nh ? sum4 * qdown : -INFINITY;
++                mx = fmaxf(mx, x[j]);
++            }
++#pragma unroll
++            for (int o = 1; o < 8; o <<= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
++            const float m_old = S.mrow[r];
++            const float m_new = fmaxf(m_old, mx);
++            float sum = 0.0f;
++#pragma unroll
++            for (int j = 0; j < PER; ++j) {
++                const float e = x[j] == -INFINITY ? 0.0f : exp2f(x[j] - m_new);
++                S.s[r][sub * PER + j] = e;
++                sum += e;
++            }
++#pragma unroll
++            for (int o = 1; o < 8; o <<= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
++            __syncwarp();
++            if (sub == 0) {
++                const float a = m_old == -INFINITY ? 0.0f : exp2f(m_old - m_new);
++                S.alpha[r] = a;
++                S.lsum[r] = fmaf(S.lsum[r], a, sum);
++                S.mrow[r] = m_new;
++            }
++        }
++        // #5523: scores are finished (syncthreads above) — now gather V into the shared K/V union before p.v.
++        if constexpr (KV_MODE == 3) {   // V: dequantize the row's q4_0 blocks straight into the fp16 V row
++            constexpr int BLKS = HD / QK4_0;
++            constexpr int BYTES = BLKS * (int) sizeof(block_q4_0);
++            for (int i = t; i < CH * BLKS; i += THREADS) {
++                const int c = i / BLKS, b = i % BLKS;
++                const long long r = S.row[rbuf][c];
++#pragma unroll
++                for (int j = 0; j < QK4_0; ++j) S.v[c][b * QK4_0 + j] = __half(0);
++                if (r >= 0) {
++                    const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + r * BYTES) + b;
++                    const float d = __half2float(__ushort_as_half(blk->d));
++#pragma unroll
++                    for (int j = 0; j < QK4_0 / 2; ++j) {
++                        S.v[c][b * QK4_0 + j] = __float2half_rn((float) ((int)(blk->qs[j] & 0x0F) - 8) * d);
++                        S.v[c][b * QK4_0 + j + QK4_0 / 2] =
++                            __float2half_rn((float) ((int)(blk->qs[j] >> 4) - 8) * d);
++                    }
++                }
++            }
++        } else {
++            constexpr int VPIECES = HD * (int) sizeof(typename Smem<KV_MODE>::VElem) / 16;   // per V row
++            constexpr int VPT = (CH * VPIECES + THREADS - 1) / THREADS;
++            static_assert((CH * VPIECES) % THREADS == 0, "the staging pieces divide evenly");
++            uint4 vx[VPT];
++            int vc[VPT], vp[VPT];
++#pragma unroll
++            for (int s = 0; s < VPT; ++s) {
++                const int i = t + s * THREADS;
++                vc[s] = i / VPIECES; vp[s] = i % VPIECES;
++                const long long r = S.row[rbuf][vc[s]];
++                vx[s] = make_uint4(0, 0, 0, 0);
++                if (r >= 0) {
++                    if constexpr (KV_MODE == 1)
++                        vx[s] = __ldg(reinterpret_cast<const uint4*>(p.v_q + r * HD) + vp[s]);
++                    else
++                        vx[s] = __ldg(reinterpret_cast<const uint4*>(p.v_pool + r * HD) + vp[s]);
++                }
++            }
++#pragma unroll
++            for (int s = 0; s < VPT; ++s)
++                *reinterpret_cast<uint4*>(reinterpret_cast<unsigned char*>(&S.v[vc[s]][0]) + vp[s] * 16) = vx[s];
++        }
++        __syncthreads();
++        // p.v: warp w owns dims [64w, 64w+64) (int8 scale group w), QP q its 16 dims 64w+16q..; the V scale is folded
++        // into p relative to the chunk's largest, times 2^14 (as v1)
++        {
++            float vmax = 0.0f;
++#pragma unroll
++            for (int c = lane; c < CH; c += 32) vmax = fmaxf(vmax, S.vs[c][warp]);
++#pragma unroll
++            for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
++            const float vup = vmax > 0.0f ? 16384.0f / vmax : 0.0f, vdown = vmax * (1.0f / 16384.0f);
++            float tmp[kRB][2][8], tmpl[kRB][2][8];   // the hi and lo halves of p in separate chains (see the scores)
++#pragma unroll
++            for (int rb = 0; rb < kRB; ++rb)
++#pragma unroll
++                for (int nt = 0; nt < 2; ++nt)
++#pragma unroll
++                    for (int i = 0; i < 8; ++i) tmp[rb][nt][i] = tmpl[rb][nt][i] = 0.0f;
++#pragma unroll
++            for (int ks = 0; ks < CH / 4; ++ks) {
++                const int c0 = ks * 4;
++                float w[4];
++#pragma unroll
++                for (int e = 0; e < 4; ++e) w[e] = S.vs[c0 + e][warp] * vup;
++                uint2 ah[kRB], al[kRB];
++#pragma unroll
++                for (int rb = 0; rb < kRB; ++rb) {
++                    const float4 pv = *reinterpret_cast<const float4*>(&S.s[rb * 8 + jj][c0]);
++                    const float p0 = pv.x * w[0], p1 = pv.y * w[1], p2 = pv.z * w[2], p3 = pv.w * w[3];
++                    ah[rb].x = pack_h2(p0, p1);
++                    ah[rb].y = pack_h2(p2, p3);
++                    const float2 f01 = __half22float2(*reinterpret_cast<const __half2*>(&ah[rb].x));
++                    const float2 f23 = __half22float2(*reinterpret_cast<const __half2*>(&ah[rb].y));
++                    al[rb].x = pack_h2(p0 - f01.x, p1 - f01.y);
++                    al[rb].y = pack_h2(p2 - f23.x, p3 - f23.y);
++                }
++#pragma unroll
++                for (int nt = 0; nt < 2; ++nt) {
++                    const int d = warp * 64 + qp * 16 + nt * 8 + jj;
++                    uint32_t b0, b1;
++                    if constexpr (KV_MODE == 1) {
++                        const uint32_t x0 = (uint8_t) S.v[c0][d] | ((uint32_t) (uint8_t) S.v[c0 + 1][d] << 8);
++                        const uint32_t x1 = (uint8_t) S.v[c0 + 2][d] | ((uint32_t) (uint8_t) S.v[c0 + 3][d] << 8);
++                        b0 = i8x2_to_h2(x0);
++                        b1 = i8x2_to_h2(x1);
++                    } else {
++                        const __half2 h0 = __halves2half2(S.v[c0][d], S.v[c0 + 1][d]);
++                        const __half2 h1 = __halves2half2(S.v[c0 + 2][d], S.v[c0 + 3][d]);
++                        b0 = *reinterpret_cast<const uint32_t*>(&h0);
++                        b1 = *reinterpret_cast<const uint32_t*>(&h1);
++                    }
++#pragma unroll
++                    for (int rb = 0; rb < kRB; ++rb) {
++                        mma884(tmp[rb][nt], ah[rb].x, ah[rb].y, b0, b1);
++                        mma884(tmpl[rb][nt], al[rb].x, al[rb].y, b0, b1);
++                    }
++                }
++            }
++#pragma unroll
++            for (int rb = 0; rb < kRB; ++rb) {
++                float a_[2];
++                a_[0] = S.alpha[rb * 8 + crow];
++                a_[1] = S.alpha[rb * 8 + crow + 2];
++#pragma unroll
++                for (int nt = 0; nt < 2; ++nt)
++#pragma unroll
++                    for (int i = 0; i < 8; ++i)
++                        acc[rb][nt][i] = fmaf(acc[rb][nt][i], a_[(i >> 1) & 1], (tmp[rb][nt][i] + tmpl[rb][nt][i]) * vdown);
++            }
++        }
++        // the next chunk's pool rows, into the other buffer: the two global lookups per cell hide under p.v
++        if (c0 + CH < n && t < CH) {
++            long long r = -1;
++            const int idx = c0 + CH + t;
++            if (idx < n) {
++                const int cell = ids[idx];
++                const long long page = (long long) p.page_table[cell / page_size];
++                if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
++            }
++            S.row[rbuf ^ 1][t] = r;
++        }
++    }
++    __syncthreads();
++#pragma unroll
++    for (int rb = 0; rb < kRB; ++rb)
++#pragma unroll
++        for (int h = 0; h < 2; ++h) {
++            const int row = rb * 8 + crow + 2 * h;
++            if (row >= G) continue;
++            const float l = S.lsum[row];
++            const float inv = l > 0.0f ? 1.0f / l : 0.0f;
++#pragma unroll
++            for (int nt = 0; nt < 2; ++nt)
++#pragma unroll
++                for (int hh = 0; hh < 2; ++hh) {
++                    const int i = hh * 4 + h * 2;               // registers i, i+1: row h, columns ccol + 4 * hh + {0, 1}
++                    const int d = warp * 64 + qp * 16 + nt * 8 + ccol + 4 * hh;
++                    const float2 g=*reinterpret_cast<const float2*>(gate+(2*row+1)*HD+d);
++                    float v0=__fmul_rn(acc[rb][nt][i],inv);
++                    float v1=__fmul_rn(acc[rb][nt][i+1],inv);
++                    float f0=v0*(1.0f/(1.0f+expf(-g.x)));
++                    float f1=v1*(1.0f/(1.0f+expf(-g.y)));
++                    *reinterpret_cast<ushort2*>(dst+row*HD+d)=make_ushort2(
++                        __half_as_ushort(__float2half_rn(f0)),
++                        __half_as_ushort(__float2half_rn(f1)));
++                }
++        }
++#endif  // STRATA_PA_VOLTA
++}
++
++static bool launch_gate70(const float* q,const QsaAttnPools& pools,
++        const int32_t* ids,const int32_t* steps,int64_t cap,const QsaShapes& s,
++        const float* qf,uint16_t* o16,int64_t ld,int64_t nq,cudaStream_t st){
++    static thread_local bool ready[2]{};
++    int dev=0,major=0,minor=0;
++    if(cudaGetDevice(&dev)!=cudaSuccess || dev<0 || dev>=2)return false;
++    const int bytes=int(sizeof(Smem70<1>));
++    if(!ready[dev]){
++        if(cudaDeviceGetAttribute(&major,cudaDevAttrComputeCapabilityMajor,dev)!=cudaSuccess ||
++           cudaDeviceGetAttribute(&minor,cudaDevAttrComputeCapabilityMinor,dev)!=cudaSuccess ||
++           major!=7 || minor!=0)return false;
++        if(cudaFuncSetAttribute(prompt_gate70<1>,cudaFuncAttributeMaxDynamicSharedMemorySize,bytes)!=cudaSuccess){
++            cudaGetLastError();return false;
++        }
++        ready[dev]=true;
++    }
++    const float scale=1.4426950408889634f/sqrtf(float(HD));
++    prompt_gate70<1><<<dim3(unsigned(nq),unsigned(s.n_head_kv)),THREADS,bytes,st>>>(
++            q,pools,ids,steps,int(s.n_head_kv),int(s.page_size),scale,qf,o16,ld,int(cap));
++    auto e=cudaGetLastError();
++    if(e!=cudaSuccess){std::fprintf(stderr,"fused gate error %s\n",cudaGetErrorString(e));std::abort();}
++    return true;
+ }
+ 
+ // Volta sm_70 single-FP16-Q/P fast path for INT8 KV (KV_MODE == 1, opt-in STRATA_QSA_PF_F16Q=1):
+@@ -3729,6 +4093,14 @@
+         if (n_q <= 0 || qf == nullptr || o16 == nullptr || ld16 < s.n_head * HD) return false;
+         if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !ids || !steps || !pools.page_table)
+             return false;
++#if defined(STRATA_PA_VOLTA_BUILD)
++        static const bool gate70=[](){auto p=std::getenv("STRATA_GATE70");return p && p[0]=='1';}();
++        if(gate70 && n_q<=65535 && s.n_head==16 && s.n_head_kv==2 && s.head_dim==256 &&
++           !(ld16&1) && !(uintptr_t(o16)%4) && !(uintptr_t(qf)%8) &&
++           pools.k_q && pools.v_q && pools.k_scale && pools.v_scale && !pools.k_q4 && !pools.v_q4 &&
++           !qsa_pools_fp8(pools) && !std::getenv("STRATA_QSA_PF_F16Q"))
++            return launch_gate70(q,pools,ids,steps,cap,s,qf,o16,ld16,n_q,(cudaStream_t)stream);
++#endif
+         if (pools.k_pool != nullptr && pools.v_pool != nullptr && pools.k_q == nullptr && pools.k_q4 == nullptr &&
+             pools.v_q4 == nullptr && !qsa_pools_fp8(pools)) {
+             const int mode = pa_v3_mode();

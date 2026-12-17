@@ -1,0 +1,121 @@
+--- a/engine/src/prefill/prefill.cpp
++++ b/engine/src/prefill/prefill.cpp
+@@ -82,6 +82,9 @@
+ #include "strata/kernels/qsa_two_pass.hpp"
+ #include "strata/kernels/qsa_two_pass_status.hpp"
+ #include "strata/prefill/gemm.hpp"
++#include "strata/kernels/native_mmvq.hpp"
++extern void pair_q8(const void*,const void*,uint16_t*,int,int,void*);
++extern void pair_glu(const float*,uint16_t*,int,void*);
+ #include "strata/prefill/moe_fused.hpp"
+ #include "strata/prefill/moe_ws.hpp"
+ #include "strata/prefill/moe_fused_iq.hpp"
+@@ -4196,6 +4199,45 @@
+     }
+ };
+ ColdTrace g_cold;
++// Restricted to the q4_lite Volta build with native, unmodified GGUF Q8_0 rows.
++struct PairStats {
++    long count[3]{},merged=0;
++    ~PairStats(){
++        if(count[0] || count[1] || count[2])
++            std::fprintf(stderr,"pf pairs gdn=%ld kv=%ld shared=%ld merged=%ld\n",count[0],count[1],count[2],merged);
++    }
++};
++bool pair_run(Gemm& gm, const core::WeightRef* a,const core::WeightRef* b,const uint16_t* x,
++              float* y,float* z,uint16_t* out,int64_t t,int kind) {
++    static const int mode=[](){auto v=std::getenv("STRATA_PAIR_Q8");return v?std::atoi(v):0;}();
++    if(!mode || t<1 || t>4096 || !a->native_data || !b->native_data ||
++       a->native_type!=8 || b->native_type!=8 || a->ne0!=2048 || b->ne0!=2048 ||
++       a->ne1!=(kind==0?8192:512) || b->ne1!=(kind==0?4096:512) ||
++       !gm.scratch() || gemm_dequant_side())return false;
++    const int m=int(a->ne1),n=int(b->ne1),k=2048;
++    if(gm.scratch_elems()<(m+n)*k)return false;
++    const int8_t* q=nullptr;const void* d=nullptr;int ki=0,mo=0;
++    if(strata::kernels::native_q8_0_packed_lookup(a->native_data,&q,&d,&ki,&mo) ||
++       strata::kernels::native_q8_0_packed_lookup(b->native_data,&q,&d,&ki,&mo))return false;
++    static thread_local PairStats stats;
++    if(++stats.count[kind]==1)
++        std::fprintf(stderr,"pf pair active kind=%d mode=%d rows=%d+%d\n",kind,mode,m,n);
++    uint16_t* w=gm.scratch();
++    ::pair_q8(a->native_data,b->native_data,w,m,n,gm.stream());
++    // A combined output temporary in non-overlapping spare scratch.
++    if(kind==2 && mode==2 && (t%2)==0 && out && gm.scratch_elems()>=(m+n)*(k+2*t)){
++        auto tmp=reinterpret_cast<float*>(w+(m+n)*k);
++        gm.f16(x,w,tmp,t,m+n,k);
++        ::pair_glu(tmp,out,int(t),gm.stream());
++        ++stats.merged;
++    }else{
++        gm.f16(x,w,y,t,m,k);
++        gm.f16(x,w+m*k,z,t,n,k);
++        if(out)swiglu_pair(y,z,out,t,gm.stream());
++    }
++    return true;
++}
++
+ bool native_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y, int64_t T, const std::string& name,
+                  std::string& err, int64_t ldy = 0, int64_t ldx = 0) {
+     if (!w->native_data) { err = "prefill: " + name + " has no native GGUF blocks (run with --native)"; return false; }
+@@ -5633,22 +5675,24 @@
+                     float* state = ss.gdn_state + (size_t) (gdn_index - ss.gdn_ord0) * gdn_floats;
+ #endif
+                     float* conv = state + (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size;
+-                    if (!native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err)) return false;
+-#ifdef STRATA_WITH_LOOP
+-                    if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.qkv, (int) C, pass, l, strata::kernels::LoopTarget::kGdnQkv, (int) T, m.cs);
+-#endif
+-                    // KVA: the gate projection feeds only the output normalization, which a state-only layer skips
+-                    // (STRATA_KVA_GDN_NORM=1 keeps the full recurrence as the A/B control for the state-only one)
+                     static const bool kva_gdn_norm = [] {
+                         const char* v = std::getenv("STRATA_KVA_GDN_NORM");
+                         return v != nullptr && std::atoi(v) != 0;
+                     }();
++                    if(loop_on || kva_state_only || !pair_run(m.gemm,wqkv,wg,m.mixed_h,m.qkv,m.z,nullptr,T,0)) {
++                    if (!native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err)) return false;
++#ifdef STRATA_WITH_LOOP
++                    if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.qkv, (int) C, pass, l, strata::kernels::LoopTarget::kGdnQkv, (int) T, m.cs);
++#endif
++                    // KVA: the gate projection feeds only the output normalization, which a state-only layer skips
++                    // (STRATA_KVA_GDN_NORM=1 keeps the full recurrence as the A/B control for the state-only one)
+                     if ((!kva_state_only || kva_gdn_norm) &&
+                         !native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err)) return false;
+ #ifdef STRATA_WITH_LOOP
+                     if (loop_on && (!kva_state_only || kva_gdn_norm))
+                         strata::kernels::loop_lora_add(m.mixed, (int) N, m.z, (int) ZV, pass, l, strata::kernels::LoopTarget::kGdnZ, (int) T, m.cs);
+ #endif
++                    }
+                     if (!bf16_proj(m.gemm, wa, m.mixed_bf, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
+ #ifdef STRATA_WITH_LOOP
+                     if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.ab, (int) (2 * HV), pass, l, strata::kernels::LoopTarget::kGdnA, (int) T, m.cs);
+@@ -5715,6 +5759,7 @@
+                                           *wikn = need(v, "indexer.k_norm.weight", err);
+                     if (!wq || !wk || !wv || !wo || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
+                     pt.mark(kPfQsa, cs);
++                    if(loop_on || !pair_run(m.gemm,wk,wv,m.mixed_h,m.Kc,m.Vc,nullptr,T,1)) {
+                     if (!native_proj(m.gemm, wk, m.mixed_h, m.Kc, T, v.name("attn_k.weight"), err)) return false;
+ #ifdef STRATA_WITH_LOOP
+                     if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Kc, kKvW, pass, l, strata::kernels::LoopTarget::kQsaK, (int) T, m.cs);
+@@ -5723,6 +5768,7 @@
+ #ifdef STRATA_WITH_LOOP
+                     if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Vc, kKvW, pass, l, strata::kernels::LoopTarget::kQsaV, (int) T, m.cs);
+ #endif
++                    }
+                     // KVA: the query projections have no consumer when only the KV/indexer state advances
+                     if (!kva_state_only && !native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err)) return false;
+ #ifdef STRATA_WITH_LOOP
+@@ -6161,6 +6207,7 @@
+                             m.gemm.bf16(m.mixed_bf, (const uint16_t*) wgi->data, m.sg, T, 1, N);
+                             if (m.mixed_bf_lo) m.gemm.bf16(m.mixed_bf_lo, (const uint16_t*) wgi->data, m.sg, T, 1, N, 0, 1.0f);
+                         }
++                        if(loop_on || !pair_run(m.gemm,wsg,wsu,m.mixed_h,m.sgate,m.sup,m.sh_h,T,2)) {
+                         if (!native_proj(m.gemm, wsg, m.mixed_h, m.sgate, T, v.name("ffn_gate_shexp.weight"), err)) return false;
+ #ifdef STRATA_WITH_LOOP
+                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.sgate, kFF, pass, l, strata::kernels::LoopTarget::kShGate, (int) T, m.cs);
+@@ -6170,6 +6217,7 @@
+                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.sup, kFF, pass, l, strata::kernels::LoopTarget::kShUp, (int) T, m.cs);
+ #endif
+                         swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs);
++                    }
+                         if (!native_proj(m.gemm, wsd, m.sh_h, m.shared, T, v.name("ffn_down_shexp.weight"), err)) return false;
+ #ifdef STRATA_WITH_LOOP
+                         if (loop_on) strata::kernels::loop_lora_add_f16(m.sh_h, kFF, m.shared, (int) N, pass, l, strata::kernels::LoopTarget::kShDown, (int) T, m.cs);
