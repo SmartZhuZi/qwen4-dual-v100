@@ -1,0 +1,3 @@
+log,samples,first,last,cpu,GPU0_C,GPU1_C,GPU0_HBM,GPU1_HBM,GPU0_W,GPU1_W,flit60,link4_start,link4_end,all_flit,data,replays,recovery,ecc,resets,reset_stop,xid,warn_samples,stops
+run.mon,985,2026-12-17T02:56:30.587891+00:00,2026-12-17T03:12:54.691103+00:00,75.0,72,73,72,73,273.801,271.186,1,1,2,1,0,0,0,0,0,0,0,0,0
+second.mon,393,2026-12-17T03:13:37.619548+00:00,2026-12-17T03:20:09.657859+00:00,76.0,72,73,72,74,265.458,268.979,0,2,2,0,0,0,0,0,0,0,0,0,0

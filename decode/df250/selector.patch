@@ -1,0 +1,75 @@
+--- a/engine/src/kernels/cuda/dflash2.cu
++++ b/engine/src/kernels/cuda/dflash2.cu
+@@ -2147,6 +2147,53 @@
+         pair_sc[b * kDf2TopK + w * 2] = out_s[0];
+         pair_sc[b * kDf2TopK + w * 2 + 1] = out_s[1];
+     }
++}
++
++// Single-warp backward pass over the existing top-16 transition scores.
++// Keep the probability of the token actually chosen, not the row maximum.
++__global__ void df2_prefix_value(const float* pairs,const int32_t* candidates,int rows,
++                                 int32_t* out,float* prob,float discount){
++    static_assert(kDf2TopK==16);
++    __shared__ float future[2][16];
++    __shared__ float chosen_p[97];
++    __shared__ int action[97];
++    pdl_wait();
++    int lane=threadIdx.x;
++    if(lane<16)future[rows&1][lane]=0;
++    __syncwarp();
++    for(int pos=rows-1;pos>=0;--pos){
++        if(lane<(pos?16:1)){
++            int b=pos?1+16*(pos-1)+lane:0;
++            const float* scores=pairs+b*16;
++            float maximum=scores[0];
++            #pragma unroll
++            for(int j=1;j<16;j++)maximum=fmaxf(maximum,scores[j]);
++            int best=0;
++            float denom=0, utility=-1, weight=0;
++            #pragma unroll
++            for(int j=0;j<16;j++){
++                float q=__expf(scores[j]-maximum);
++                denom+=q;
++                float value=q*(1.f+discount*future[(pos+1)&1][j]);
++                if(value>utility){best=j;utility=value;weight=q;}
++            }
++            action[b]=best;
++            chosen_p[b]=weight/denom;
++            future[pos&1][lane]=utility/denom;
++        }
++        __syncwarp();
++    }
++    if(lane==0){
++        int b=0;
++        for(int i=0;i<rows;i++){
++            int j=action[b];
++            out[i]=candidates[16*i+j];
++            prob[i]=chosen_p[b];
++            b=1+16*i+j;
++        }
++    }
++    __syncwarp();
++    pdl_trigger();
+ }
+ 
+ __global__ void select_walk_kernel(const float* pair_sc_, const int32_t* tok_, int rows, int32_t* out_tok_, float* out_prob_) {
+@@ -2668,7 +2715,17 @@
+         if (cb_q4) launch_pdl(select_pair_kernel<true>, dim3(nblocks), dim3(256), 0, st, hp, unary, tok, pred_cb, succ_cb, rank, anchor_tok, pair_scratch);
+         else launch_pdl(select_pair_kernel<false>, dim3(nblocks), dim3(256), 0, st, hp, unary, tok, pred_cb, succ_cb, rank, anchor_tok, pair_scratch);
+         check("select_pair");
+-        launch_pdl(select_walk_kernel, dim3(1), dim3(32), 0, st, pair_scratch, tok, rows, out_tok, out_prob);
++        static const float gamma=[](){
++            const char* opt=std::getenv("STRATA_DF2_PREFIX_VALUE");
++            const float v=opt?float(std::atof(opt)):0.f;
++            if(v>0 && v<=1)std::fprintf(stderr,"df2 prefix value enabled discount %.3f\n",v);
++            return v;
++        }();
++        if(gamma>0 && gamma<=1 && rows<=7) {
++            launch_pdl(df2_prefix_value, dim3(1), dim3(32), 0, st, pair_scratch, tok, rows, out_tok, out_prob,gamma);
++        }else{
++            launch_pdl(select_walk_kernel, dim3(1), dim3(32), 0, st, pair_scratch, tok, rows, out_tok, out_prob);
++        }
+         check("select_walk");
+         return;
+     }

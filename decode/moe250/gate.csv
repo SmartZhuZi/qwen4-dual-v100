@@ -1,0 +1,5 @@
+arm,graded_gain_pct,all_gain_pct,outputs_changed,regressed,meets_target
+Gfullcaplong,12.59,12.163,0,0,False
+Dfullcaplong,16.782,15.846,0,0,False
+Ffullcaplong,16.716,15.705,0,0,False
+Kfullcaplong,16.665,15.755,0,0,False

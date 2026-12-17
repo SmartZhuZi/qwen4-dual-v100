@@ -1,0 +1,41 @@
+--- a/engine/src/core/verify.cpp
++++ b/engine/src/core/verify.cpp
+@@ -147,6 +147,9 @@
+ #endif
+ 
+ // Private SM70 row parallel experiment, restricted to the captured verifier.
++extern void ep_prepare(void*,int,const void*);
++extern void ep_dispose(void*);
++extern void ep_end();
+ extern void tp_prepare(void*,int);
+ extern void tp_end(void*);
+ extern void tp_dispose(void*);
+@@ -816,7 +819,7 @@
+ 
+ 
+ Verifier::~Verifier() {
+-    ::tp_dispose(this);
++    ::ep_dispose(this); ::tp_dispose(this);
+ #if defined(STRATA_GPU_METAL)
+     strata::metal_engine::window_destroy(metal_);
+     metal_ = nullptr;
+@@ -4271,8 +4274,9 @@
+     (void) strata::core::take_pending_cuda_error("the verify window's capture");
+ #endif
+     ::tp_prepare(this,T);
++    ::ep_prepare(this,T,ar_on()?hits_.cache_base:nullptr);
+     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+-        ::tp_end(this);
++        ::ep_end(); ::tp_end(this);
+         err = "verify: begin capture failed";
+         return false;
+     }
+@@ -4286,7 +4290,7 @@
+     tree_rec_ = false;
+     cudaGraph_t graph = nullptr;
+     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
+-    ::tp_end(this);
++    ::ep_end(); ::tp_end(this);
+     if (!ok) {
+         if (graph) cudaGraphDestroy(graph);
+         err = rerr;

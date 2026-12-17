@@ -1,0 +1,7 @@
+arm,device,layers,layer_windows,offloaded_rows,offloaded_groups,placement_changes,placement_ms
+Dfullcaplong,0,21,88095,1306741,708479,6,314.69
+Dfullcaplong,1,19,79705,1244340,698110,6,314.69
+Ffullcaplong,0,21,88095,1306741,708479,6,314.04
+Ffullcaplong,1,19,79705,1244340,698110,6,314.04
+Kfullcaplong,0,21,88095,1306621,708444,6,316.96
+Kfullcaplong,1,19,79705,1244228,698086,6,316.96

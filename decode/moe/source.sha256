@@ -1,0 +1,6 @@
+e747220b2873f45c8ba1733011016f90672c55e0eb553f36aab64fd458b0b5dd  engine/src/core/expert_cache.cpp
+114da68eb0e24082b30519bf5517c7f91e54d519e20b47cc2472137352bb6de3  engine/src/core/verify.cpp
+e246082f32e2268cc1c3a2c04fac5dc88bc2a30429b94fdaf99a87a213af2757  engine/src/program/generate.cpp
+8239008b723e58abf2adcaa00e273cefa7ce10f6243bf27f33b23640a161f162  engine/src/core/dflash2.cpp
+adeb556912caf7eafbe93ad87a30ff74c2a346be2fbafd3ed8cbf0e0742bb66b  engine/src/kernels/cuda/native_mmvq.cu
+d8d86c852ec6211d52c8713316e5f8524acec13435365ed47ec4c96424f8ba64  engine/src/kernels/cuda/iq_kernels.cu

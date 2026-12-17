@@ -1,0 +1,24 @@
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -322,6 +322,7 @@
+     std::printf("\n");
+ }
+ 
++extern void ep_change_placement(bool);
+ namespace {
+ namespace nib = strata::core::nibble;
+ // llama.cpp's MMQ prompt kernels are in this build (STRATA_PREFILL_MMQ, defined on strata_prefill only): the start-up lines that name them ask
+@@ -22283,6 +22284,13 @@
+                 }
+             };
+             auto read_part = [&](int64_t a0, int64_t b0, std::string& e) -> bool {
++                // Long, single-stream prefill reads each matrix repeatedly. Keep
++                // the original cache addresses while returning its pages to the reader.
++                struct EpReadScope {
++                    bool active;
++                    explicit EpReadScope(bool on):active(on){ if (active) ep_change_placement(false); }
++                    ~EpReadScope(){ if (active) ep_change_placement(true); }
++                } ep_scope(b0-a0>=4096 && o.batch==0 && std::getenv("STRATA_EP_LOCAL_READ")!=nullptr);
+                 // --prefill-pipe on a layer split: the segment's chunk is planned ONCE, on its whole length (or taken
+                 // from the read it goes on from: resume_plan), and every run of it reads in that chunk (force_chunk) -
+                 // the same chunks whether it is read in one run, in pieces beside decoding slots, or goes on after a

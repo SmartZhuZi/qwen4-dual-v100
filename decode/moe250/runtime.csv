@@ -1,0 +1,6 @@
+arm,total_ms,prompt_ms,wall_s,A_slower,A_wall_change_pct,A_compute_delta_ms,A_slower_cases,G_slower,G_wall_change_pct,G_compute_delta_ms,G_slower_cases
+Afullcaplong,56389.0,99676.0,163.157,0,0.0,0,,55,4.853,6115,code_intervals code_quota tool_order tool_inventory reasoning_ledger ledger0 ledger1 ledger2 ledger3 ledger4 ledger5 ledger6 ledger7 ledger8 ledger9 ledger10 logic0 logic1 logic2 logic3 logic4 logic5 logic6 logic7 logic8 logic9 trace0 trace1 trace2 trace3 trace4 trace5 trace6 trace7 trace8 trace9 check0 check1 check2 check3 check4 check5 check6 check7 check8 check9 check10 check11 needle_medium needle_long vision_receipt vision_shapes vision_chart decode_extra0 decode_extra1
+Gfullcaplong,50274.0,98294.0,155.605,0,-4.629,-6115,,0,0.0,0,
+Dfullcaplong,48676.0,100322.0,156.019,0,-4.375,-7713,,0,0.266,-1598,
+Ffullcaplong,48735.0,100449.0,156.232,0,-4.244,-7654,,0,0.403,-1539,
+Kfullcaplong,48714.0,100576.0,156.464,0,-4.102,-7675,,0,0.552,-1560,

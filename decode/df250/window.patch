@@ -1,0 +1,55 @@
+--- a/engine/src/program/generate.cpp
++++ b/engine/src/program/generate.cpp
+@@ -1,3 +1,4 @@
++#include "controller.hpp"
+ #include "strata/core/logit_bias.hpp"
+ #include "strata/core/tap_plan.hpp"
+ // src/program/generate.cpp - P2.S6: `strata generate`.
+@@ -23230,6 +23231,7 @@
+             auto source_policy = policy;
+             strata::core::MtpDrafter::DraftResult generation;
+             strata::core::gated::Packet proposal; // immutable through the synchronous verifier call
++            DfWindow df_window;
+             bool first_window = true;
+             int64_t produced_n = 0, sfx_windows = 0, sfx_drafts = 0, sfx_ok = 0;
+             // STRATA_FOLLOW=<file> (token forcing, measurement only, off by default; tools/force_check.py): one line per request in the order the
+@@ -24302,6 +24304,13 @@
+                         wr.chain_rows = chain_rows; wr.cap = S_mtp; wr.start = T; wr.spec_min_p = req_spec_min_p;
+                         wr.draft_conf = o.draft_conf; wr.dprob = dprob.data();
+                         T = strata::spec::choose_window(wr);
++                        if(req_df2 && draft_on && !first_window && !merged && !gated_proposal && !dfr_lookup &&
++                           o.draft_conf>0 && S_mtp>=2 && S_mtp<=8 &&
++                           drafts.size()>=size_t(S_mtp-1) && dprob.size()>=size_t(S_mtp-1)){
++                            const int width_cap=int(std::min<int64_t>(S_mtp,o.max_context-p));
++                            if(width_cap>=2)
++                                T=df_window.choose(std::min(T,width_cap),width_cap,dprob.data(),drafts.data(),x);
++                        }
+                     }
+                     if (first_window) T = merge_T > 0 ? merge_T : 1;
+                     // a repeat of earlier context (prompt lookup) where the MTP's own first guess agrees: the policy takes it
+@@ -24736,6 +24745,7 @@
+                     if (req_logprobs >= 0) emit_lp_line(ver, i, outv[(size_t) i], req_logprobs, req_allowed);
+                     strata::core::progress_beat();
+                     ++produced_n;
++                    if(req_df2)df_window.verified(outv[(size_t)i]);
+                     if (sfx_on) sfx.append(outv[(size_t) i]);
+                     if (o.lookup_chain > 0) extra_sources_append(&outv[(size_t) i], 1);
+                     eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) outv[(size_t) i]) != o.eos_ids.end();
+@@ -24813,6 +24823,9 @@
+                 if (gated_proposal && !eos && !initial_round && timed_round)   // after the next draft: its counters too
+                     source_policy.defer_cost(std::max<int64_t>(p + T - 1, p + a + 1 + S_mtp), T,
+                                              std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
++                if(req_df2 && timed_round && !merged && !from_sfx && chain_n==0 && !win_forced &&
++                   !gated_proposal && !eos && produced_n<cap_now())
++                    df_window.observe(T,a,dwin_s.data(),std::chrono::duration<double,std::milli>(Clock::now()-round0).count());
+                 if (df2_trace != nullptr && timed_round) {
+                     std::fprintf(df2_trace, "R %lld %d %d %d %.3f %d %d |", (long long) p, T, a, from_sfx ? 1 : 0,
+                                  std::chrono::duration<double, std::milli>(Clock::now() - round0).count(), tr_k, tr_match);
+@@ -25393,6 +25406,7 @@
+                 std::snprintf(read_txt, sizeof(read_txt), "%lld of %lld", (long long) read_n, (long long) fresh);
+             else
+                 std::snprintf(read_txt, sizeof(read_txt), "%lld", (long long) fresh);
++            df_window.report();
+             std::fprintf(stderr, "strata serve: prompt %lld tokens = %lld reused + %s read in %.0f ms (%.1f tok/s), "
+                                  "%lld generated in %.0f ms (%.1f tok/s), drafts accepted %lld of %lld, %zu checkpoints%s\n",
+                          (long long) n, (long long) resume, read_txt, prompt_ms,
