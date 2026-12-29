@@ -1,6 +1,6 @@
 # 用两张 16 GB 的 V100 跑 Qwen4-35B-A3B
 
-[English](docs/English.md) · [双卡层内并行](decode/tp/README.md) · [CPU 图片加速](vision/README.md) · [硬件与散热](docs/hardware.md) · [模型准备与启动](docs/reproduce.md) · [逐题数据](data/README.md) · [Volta 内核补丁](patches/README.md)
+[Glimmer 双 V100 Tree-16 实验](glimmer/tree16/README.md) · [English](docs/English.md) · [双卡层内并行](decode/tp/README.md) · [CPU 图片加速](vision/README.md) · [硬件与散热](docs/hardware.md) · [模型准备与启动](docs/reproduce.md) · [逐题数据](data/README.md) · [Volta 内核补丁](patches/README.md)
 
 加上第二张 V100 后，模型读长文快了，却把一道原本能答对的账本题算错了。它写出了「货款 728 元，运费 36 元」，接着给出「实付 940 元」。换回单卡，答案又变成了正确的 764 元。
 
